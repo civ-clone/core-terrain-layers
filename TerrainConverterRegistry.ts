@@ -50,10 +50,7 @@ export class TerrainConverterRegistry
    *  `topology` is the world's grid: by default `createTopology`'s, which wraps north to south on the staggered and
    *  hexagonal grids.
    */
-  convert(
-    map: LayeredMap,
-    topology: ITopology = createTopology(map.topologyId, map.width, map.height)
-  ): ConvertedTile[] {
+  convert(map: LayeredMap, topology?: ITopology): ConvertedTile[] {
     const converter = this.active();
 
     if (converter === null) {
@@ -61,6 +58,8 @@ export class TerrainConverterRegistry
         'TerrainConverterRegistry: no terrain converter is registered.'
       );
     }
+
+    topology ??= createTopology(map.topologyId, map.width, map.height);
 
     const tiles = decodeLayeredMap(map, topology),
       converted = converter.convert(map, tiles, topology);

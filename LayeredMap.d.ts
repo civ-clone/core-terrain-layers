@@ -55,8 +55,8 @@ export declare const riverEdgeDirections: (
 /**
  * Every tile of `map`, row by row (`tileCoordinates`). `topology` is the grid's, for checking that both tiles either
  *  side of a river's edge name it: by default `createTopology`'s, which wraps north to south on the staggered and
- *  hexagonal grids. Throws a `TypeError` for a layer of the wrong size, a letter it doesn't use or a river on one side
- *  of an edge only, and `createTopology`'s `Error` for a grid it can't build when no `topology` is given.
+ *  hexagonal grids. Throws a `TypeError` for a missing `base`, a layer of the wrong size, a letter it doesn't use, a
+ *  river on one side of an edge only or a `topology` for another grid or size, and `createTopology`'s `Error` for a grid it can't build when no `topology` is given.
  */
 export declare const decodeLayeredMap: (
   map: LayeredMap,
@@ -65,7 +65,8 @@ export declare const decodeLayeredMap: (
 /**
  * `tiles` (row by row) as a `LayeredMap`, leaving out any layer with nothing on it. Only `dimensions`' width, height
  *  and grid are used. Throws a `TypeError` for the wrong number of tiles, a value the format doesn't have, an edge the
- *  grid doesn't have, or a river on one side of an edge only (checked as `decodeLayeredMap` does, on `topology`).
+ *  grid doesn't have, a river on one side of an edge only or a `topology` for another grid or size (checked as
+ *  `decodeLayeredMap` does).
  */
 export declare const encodeLayeredMap: (
   dimensions: Pick<LayeredMap, 'width' | 'height' | 'topologyId'>,

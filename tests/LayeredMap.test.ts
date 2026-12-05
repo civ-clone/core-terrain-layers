@@ -178,6 +178,44 @@ describe('LayeredMap', (): void => {
     ).eql(['ne']);
   });
 
+  it("refuses a grid that isn't the map's, or a missing base", (): void => {
+    const map = {
+      width: 2,
+      height: 2,
+      topologyId: 'square' as const,
+      base: 'GG\nGG',
+      riverEdges: '2.\n..',
+    };
+
+    expect(() => decodeLayeredMap(map, new HexOddRTopology(2, 2))).throw(
+      TypeError,
+      'is on a square grid, but the topology given is a hex-odd-r grid'
+    );
+    expect(() =>
+      encodeLayeredMap(
+        map,
+        decodeLayeredMap({ ...map, riverEdges: undefined }),
+        new HexOddRTopology(2, 2)
+      )
+    ).throw(TypeError, 'but the topology given is a hex-odd-r grid');
+    // Four wide, on a grid eight wide: (1, 0)'s east edge leads to (2, 0), which isn't on the map.
+    expect(() =>
+      decodeLayeredMap(
+        {
+          width: 2,
+          height: 2,
+          topologyId: 'hex-odd-r',
+          base: 'GG\nGG',
+          riverEdges: '.2\n..',
+        },
+        new HexOddRTopology(8, 2)
+      )
+    ).throw(TypeError, "isn't this map's size");
+    expect(() =>
+      decodeLayeredMap({ width: 1, height: 1, topologyId: 'square' } as never)
+    ).throw(TypeError, "the 'base' layer is missing");
+  });
+
   it('refuses a layer of the wrong size or with letters it does not use', (): void => {
     const map = { width: 2, height: 2, topologyId: 'square' as const };
 

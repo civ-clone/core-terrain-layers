@@ -35,11 +35,12 @@ class TerrainConverterRegistry extends EntityRegistry_1.EntityRegistry {
      *  `topology` is the world's grid: by default `createTopology`'s, which wraps north to south on the staggered and
      *  hexagonal grids.
      */
-    convert(map, topology = (0, topologies_1.createTopology)(map.topologyId, map.width, map.height)) {
+    convert(map, topology) {
         const converter = this.active();
         if (converter === null) {
             throw new Error('TerrainConverterRegistry: no terrain converter is registered.');
         }
+        topology !== null && topology !== void 0 ? topology : (topology = (0, topologies_1.createTopology)(map.topologyId, map.width, map.height));
         const tiles = (0, LayeredMap_1.decodeLayeredMap)(map, topology), converted = converter.convert(map, tiles, topology);
         if (converted.length !== tiles.length) {
             throw new TypeError(`TerrainConverterRegistry: the converter returned ${converted.length} tiles for ${tiles.length}.`);

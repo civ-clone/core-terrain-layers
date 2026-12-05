@@ -84,8 +84,21 @@ const unmask = (digit, values, layer, x, y, map) => {
     return values.filter((_, bit) => mask & (1 << bit));
 };
 /**
- * Throws a `TypeError` for a river along an edge that only one of the tiles either side names. An edge off the map
- *  (where `topology` doesn't wrap) has no other side.
+ * `topology`, or `createTopology`'s for the map when none is given. Throws a `TypeError` when `topology` is another
+ *  grid's.
+ */
+const topologyFor = (map, topology) => {
+    if (topology === undefined) {
+        return (0, topologies_1.createTopology)(map.topologyId, map.width, map.height);
+    }
+    if (topology.id() !== map.topologyId) {
+        throw new TypeError(`LayeredMap: the map is on a ${map.topologyId} grid, but the topology given is a ${topology.id()} grid.`);
+    }
+    return topology;
+};
+/**
+ * Throws a `TypeError` for a river along an edge that only one of the tiles either side names, or when `topology`
+ *  leads off a map of this size. An edge off the map (where `topology` doesn't wrap) has no other side.
  */
 const checkRiverEdges = (tiles, width, topology) => tiles.forEach((tile, index) => {
     const [x, y] = (0, exports.tileCoordinates)(index, width);
@@ -94,7 +107,10 @@ const checkRiverEdges = (tiles, width, topology) => tiles.forEach((tile, index) 
         if (neighbour === null) {
             return;
         }
-        const [nx, ny] = neighbour, other = tiles[ny * width + nx];
+        const [nx, ny] = neighbour, other = nx >= 0 && nx < width && ny >= 0 ? tiles[ny * width + nx] : undefined;
+        if (other === undefined) {
+            throw new TypeError(`LayeredMap: the topology given leads from (${x}, ${y}) to (${nx}, ${ny}), off a map of ${width} x ${tiles.length / width}: it isn't this map's size.`);
+        }
         if (!other.riverEdges.includes((0, exports.oppositeEdge)(direction))) {
             throw new TypeError(`LayeredMap: the river along (${x}, ${y})'s '${direction}' edge isn't on (${nx}, ${ny})'s '${(0, exports.oppositeEdge)(direction)}' edge too.`);
         }
@@ -103,11 +119,14 @@ const checkRiverEdges = (tiles, width, topology) => tiles.forEach((tile, index) 
 /**
  * Every tile of `map`, row by row (`tileCoordinates`). `topology` is the grid's, for checking that both tiles either
  *  side of a river's edge name it: by default `createTopology`'s, which wraps north to south on the staggered and
- *  hexagonal grids. Throws a `TypeError` for a layer of the wrong size, a letter it doesn't use or a river on one side
- *  of an edge only, and `createTopology`'s `Error` for a grid it can't build when no `topology` is given.
+ *  hexagonal grids. Throws a `TypeError` for a missing `base`, a layer of the wrong size, a letter it doesn't use, a
+ *  river on one side of an edge only or a `topology` for another grid or size, and `createTopology`'s `Error` for a grid it can't build when no `topology` is given.
  */
 const decodeLayeredMap = (map, topology) => {
     var _a, _b, _c, _d, _e;
+    if (map.base === undefined) {
+        throw new TypeError("LayeredMap: the 'base' layer is missing.");
+    }
     const directions = (0, exports.riverEdgeDirections)(map), base = rows(map, 'base', exports.baseLetters), relief = rows(map, 'relief', exports.reliefLetters), cover = rows(map, 'cover', exports.coverLetters), river = rows(map, 'river', '.~'), riverEdges = rows(map, 'riverEdges', maskLetters), extrasLayer = rows(map, 'extras', maskLetters), tiles = [];
     for (let y = 0; y < map.height; y++) {
         for (let x = 0; x < map.width; x++) {
@@ -121,8 +140,8 @@ const decodeLayeredMap = (map, topology) => {
             });
         }
     }
-    if (riverEdges !== null) {
-        checkRiverEdges(tiles, map.width, topology !== null && topology !== void 0 ? topology : (0, topologies_1.createTopology)(map.topologyId, map.width, map.height));
+    if (riverEdges !== null || topology !== undefined) {
+        checkRiverEdges(tiles, map.width, topologyFor(map, topology));
     }
     return tiles;
 };
@@ -130,7 +149,8 @@ exports.decodeLayeredMap = decodeLayeredMap;
 /**
  * `tiles` (row by row) as a `LayeredMap`, leaving out any layer with nothing on it. Only `dimensions`' width, height
  *  and grid are used. Throws a `TypeError` for the wrong number of tiles, a value the format doesn't have, an edge the
- *  grid doesn't have, or a river on one side of an edge only (checked as `decodeLayeredMap` does, on `topology`).
+ *  grid doesn't have, a river on one side of an edge only or a `topology` for another grid or size (checked as
+ *  `decodeLayeredMap` does).
  */
 const encodeLayeredMap = (dimensions, tiles, topology) => {
     const { width, height, topologyId } = dimensions, map = { width, height, topologyId, base: '' }, directions = (0, exports.riverEdgeDirections)(map);
@@ -187,8 +207,8 @@ const encodeLayeredMap = (dimensions, tiles, topology) => {
             map[name] = value;
         }
     });
-    if (map.riverEdges !== undefined) {
-        checkRiverEdges(tiles, width, topology !== null && topology !== void 0 ? topology : (0, topologies_1.createTopology)(topologyId, width, height));
+    if (map.riverEdges !== undefined || topology !== undefined) {
+        checkRiverEdges(tiles, width, topologyFor(dimensions, topology));
     }
     return map;
 };
