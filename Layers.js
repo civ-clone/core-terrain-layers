@@ -20,19 +20,22 @@ exports.bases = [
 exports.reliefs = ['flat', 'hills', 'mountains'];
 /** What grows on the tile. */
 exports.covers = ['none', 'forest', 'jungle', 'marsh'];
-/** Anything else on the tile: sea ice, an oasis, the plains a river floods. */
+/** Anything else on the tile, any number of them: sea ice, an oasis, the plains a river floods. */
 exports.extras = ['ice', 'oasis', 'floodPlains'];
 /** Whether the tile is water: open ocean or the coast. */
 const isWater = (tile) => tile.base === 'ocean' || tile.base === 'coast';
 exports.isWater = isWater;
-/** A tile of `base` with nothing else on it: flat, bare, no river. */
+/**
+ * A tile of `base` with nothing else on it (flat, bare, no river), or with whatever `layers` gives. There's no lake: a
+ *  rule set that has lakes can tell an enclosed body of water from the sea by its size.
+ */
 const tile = (base, layers = {}) => ({
     base,
     relief: 'flat',
     cover: 'none',
     river: false,
     riverEdges: [],
-    extra: null,
+    extras: [],
     ...layers,
 });
 exports.tile = tile;

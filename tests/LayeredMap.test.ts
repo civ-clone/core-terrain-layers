@@ -1,9 +1,14 @@
 import {
   decodeLayeredMap,
+  edgeDirections,
   encodeLayeredMap,
+  oppositeEdge,
   riverEdgeDirections,
+  tileCoordinates,
 } from '../LayeredMap';
 import { isWater, tile } from '../Layers';
+import HexOddRTopology from '@civ-clone/core-world/HexOddRTopology';
+import { createTopology } from '@civ-clone/core-world/topologies';
 import { expect } from 'chai';
 
 describe('LayeredMap', (): void => {
@@ -28,57 +33,77 @@ describe('LayeredMap', (): void => {
     ]);
     expect(tiles.every((tile) => tile.relief === 'flat')).true;
     expect(tiles.every((tile) => tile.cover === 'none')).true;
-    expect(tiles.every((tile) => !tile.river && tile.extra === null)).true;
+    expect(tiles.every((tile) => !tile.river && tile.extras.length === 0)).true;
     expect(tiles.filter(isWater)).length(2);
   });
 
   it('decodes every layer', (): void => {
-    const [hills, forest, river, edges, ice, snow] = decodeLayeredMap({
+    // A river between (0, 0) and (1, 0): (0, 0)'s east edge, (1, 0)'s west (bits 1 and 4 of the hexagonal grid's).
+    const [hills, forest, edges, river, ice, snow] = decodeLayeredMap({
       width: 3,
       height: 2,
       topologyId: 'hex-odd-r',
       base: 'PGG\nGOS',
       relief: 'h..\n...',
       cover: '.f.\n...',
-      river: '..~\n...',
-      riverEdges: '..5\n...',
-      extra: '...\n.i.',
+      river: '...\n~..',
+      riverEdges: '2g.\n...',
+      extras: '...\n.5.',
     });
 
     expect(hills).include({ base: 'plains', relief: 'hills' });
     expect(forest).include({ base: 'grassland', cover: 'forest' });
-    expect(river.river).true;
-    expect(river.riverEdges).eql(['ne', 'se']);
+    expect(hills.riverEdges).eql(['e']);
+    expect(forest.riverEdges).eql(['w']);
     expect(edges.riverEdges).eql([]);
-    expect(ice).include({ base: 'ocean', extra: 'ice' });
+    expect(river.river).true;
+    expect(ice).include({ base: 'ocean' });
+    expect(ice.extras).eql(['ice', 'floodPlains']);
     expect(snow.base).equal('snow');
   });
 
-  it("names river edges in the grid's own edge order", (): void => {
-    expect(
-      riverEdgeDirections({
-        width: 2,
-        height: 2,
-        topologyId: 'hex-odd-r',
-        base: '',
-      })
-    ).eql(['ne', 'e', 'se', 'sw', 'w', 'nw']);
-    expect(
-      riverEdgeDirections({
-        width: 2,
-        height: 2,
-        topologyId: 'square',
-        base: '',
-      })
-    ).eql(['n', 'e', 's', 'w']);
+  it("counts river edges in each grid's own edge order, as core-world names them", (): void => {
+    (['square', 'staggered-iso', 'hex-odd-r'] as const).forEach(
+      (topologyId) => {
+        expect(edgeDirections[topologyId]).eql(
+          createTopology(topologyId, 4, 4).edgeDirections()
+        );
+        expect(riverEdgeDirections({ topologyId })).equal(
+          edgeDirections[topologyId]
+        );
+      }
+    );
+
+    expect(() =>
+      riverEdgeDirections({ topologyId: 'triangles' as 'square' })
+    ).throw(TypeError, "unknown topology 'triangles'");
+  });
+
+  it('names each edge from the other side', (): void => {
+    expect(['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'].map(oppositeEdge)).eql([
+      's',
+      'sw',
+      'w',
+      'nw',
+      'n',
+      'ne',
+      'e',
+      'se',
+    ]);
+    expect(() => oppositeEdge('up')).throw(TypeError, "'up' isn't a direction");
+  });
+
+  it('says where a tile is', (): void => {
+    expect(tileCoordinates(0, 3)).eql([0, 0]);
+    expect(tileCoordinates(4, 3)).eql([1, 1]);
   });
 
   it('round-trips, leaving out the layers with nothing on them', (): void => {
     const tiles = [
         tile('grassland', { river: true }),
         tile('plains', { relief: 'hills', cover: 'forest' }),
-        tile('ocean'),
-        tile('desert', { riverEdges: ['w', 'nw'], extra: 'floodPlains' }),
+        tile('ocean', { riverEdges: ['e'] }),
+        tile('desert', { riverEdges: ['w'], extras: ['floodPlains'] }),
       ],
       map = encodeLayeredMap(
         { width: 2, height: 2, topologyId: 'hex-odd-r' },
@@ -88,7 +113,8 @@ describe('LayeredMap', (): void => {
     expect(map.base).equal('GP\nOD');
     expect(map.relief).equal('.h\n..');
     expect(map.river).equal('~.\n..');
-    expect(map.extra).equal('..\n.p');
+    expect(map.riverEdges).equal('..\n2g');
+    expect(map.extras).equal('..\n.4');
     expect(decodeLayeredMap(map)).eql(tiles);
 
     const bare = encodeLayeredMap(
@@ -97,6 +123,59 @@ describe('LayeredMap', (): void => {
     );
 
     expect(Object.keys(bare)).eql(['width', 'height', 'topologyId', 'base']);
+  });
+
+  it("uses only the dimensions and grid of what it's given", (): void => {
+    const map = encodeLayeredMap(
+      {
+        width: 1,
+        height: 2,
+        topologyId: 'square',
+        relief: 'h\nh',
+      } as Parameters<typeof encodeLayeredMap>[0],
+      [tile('ocean'), tile('ocean')]
+    );
+
+    expect(map).not.have.property('relief');
+  });
+
+  it('refuses a river along one side of an edge only', (): void => {
+    const map = {
+      width: 2,
+      height: 2,
+      topologyId: 'hex-odd-r' as const,
+      base: 'GG\nGG',
+    };
+
+    expect(() => decodeLayeredMap({ ...map, riverEdges: '2.\n..' })).throw(
+      TypeError,
+      "the river along (0, 0)'s 'e' edge isn't on (1, 0)'s 'w' edge too"
+    );
+    expect(() =>
+      encodeLayeredMap(map, [
+        tile('grassland', { riverEdges: ['e'] }),
+        tile('grassland'),
+        tile('grassland'),
+        tile('grassland'),
+      ])
+    ).throw(TypeError, "isn't on (1, 0)'s 'w' edge too");
+  });
+
+  it('checks river edges on the grid it is given, which may not wrap north to south', (): void => {
+    // Odd heights can't wrap north to south on the hexagonal grid, so this map decodes only on a grid that doesn't,
+    //  where the top row's north-east edge has nothing beyond it.
+    const map = {
+      width: 2,
+      height: 3,
+      topologyId: 'hex-odd-r' as const,
+      base: 'GG\nGG\nGG',
+      riverEdges: '1.\n..\n..',
+    };
+
+    expect(() => decodeLayeredMap(map)).throw(Error);
+    expect(
+      decodeLayeredMap(map, new HexOddRTopology(2, 3, false))[0].riverEdges
+    ).eql(['ne']);
   });
 
   it('refuses a layer of the wrong size or with letters it does not use', (): void => {
@@ -121,19 +200,38 @@ describe('LayeredMap', (): void => {
     expect(() =>
       decodeLayeredMap({ ...map, base: 'GG\nGG', riverEdges: 'g.\n..' })
     ).throw(TypeError, "names an edge a square grid doesn't have");
+    expect(() =>
+      decodeLayeredMap({ ...map, base: 'GG\nGG', extras: '8.\n..' })
+    ).throw(TypeError, "names an extra there isn't");
   });
 
-  it('refuses tiles that do not fit the map, or an edge the grid does not have', (): void => {
+  it("refuses tiles that don't fit the map, or a value or edge the format doesn't have", (): void => {
+    const map = { width: 1, height: 2, topologyId: 'square' as const };
+
+    expect(() => encodeLayeredMap(map, [tile('ocean')])).throw(
+      TypeError,
+      '1 tiles for a 1 × 2 map'
+    );
     expect(() =>
-      encodeLayeredMap({ width: 2, height: 2, topologyId: 'square' }, [
-        tile('ocean'),
-      ])
-    ).throw(TypeError, '1 tiles for a 2 × 2 map');
-    expect(() =>
-      encodeLayeredMap({ width: 1, height: 2, topologyId: 'square' }, [
+      encodeLayeredMap(map, [
         tile('grassland', { riverEdges: ['ne'] }),
         tile('ocean'),
       ])
-    ).throw(TypeError, "a square grid has no 'ne' edge");
+    ).throw(TypeError, "a 'ne' edge, which a square grid doesn't have");
+    expect(() =>
+      encodeLayeredMap(map, [tile('lake' as 'ocean'), tile('ocean')])
+    ).throw(TypeError, "tile 0's base 'lake' isn't one of");
+    expect(() =>
+      encodeLayeredMap(map, [
+        tile('ocean'),
+        tile('ocean', { relief: 'hill' as 'hills' }),
+      ])
+    ).throw(TypeError, "tile 1's relief 'hill' isn't one of");
+    expect(() =>
+      encodeLayeredMap(map, [
+        tile('ocean', { extras: ['fallout' as 'ice'] }),
+        tile('ocean'),
+      ])
+    ).throw(TypeError, "tile 0's extra 'fallout' isn't one of");
   });
 });

@@ -1,14 +1,54 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.encodeLayeredMap = exports.decodeLayeredMap = exports.riverEdgeDirections = exports.riverEdgeDigits = exports.extraLetters = exports.coverLetters = exports.reliefLetters = exports.baseLetters = void 0;
+exports.encodeLayeredMap = exports.decodeLayeredMap = exports.riverEdgeDirections = exports.tileCoordinates = exports.oppositeEdge = exports.edgeDirections = exports.maskDigits = exports.coverLetters = exports.reliefLetters = exports.baseLetters = void 0;
 const Layers_1 = require("./Layers");
 const topologies_1 = require("@civ-clone/core-world/topologies");
 exports.baseLetters = 'OCGPDTS';
 exports.reliefLetters = '.hm';
 exports.coverLetters = '.fjw';
-exports.extraLetters = '.iop';
-/** A river edge mask's digit: up to six edges (the hexagonal grid's), so 64 digits, `0` never used. */
-exports.riverEdgeDigits = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-';
+/** A mask's digit: six bits at most (the hexagonal grid's edges), so 64 digits. `0` is never used: `.` is none. */
+exports.maskDigits = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-';
+/**
+ * Each grid's edge directions, in the order a river edge mask counts them. Part of the format, so committed maps keep
+ *  their meaning: this matches core-world's `ITopology#edgeDirections`, and must never be reordered.
+ */
+exports.edgeDirections = Object.freeze({
+    square: Object.freeze(['n', 'e', 's', 'w']),
+    'staggered-iso': Object.freeze(['ne', 'se', 'sw', 'nw']),
+    'hex-odd-r': Object.freeze(['ne', 'e', 'se', 'sw', 'w', 'nw']),
+});
+const opposites = {
+    n: 's',
+    ne: 'sw',
+    e: 'w',
+    se: 'nw',
+    s: 'n',
+    sw: 'ne',
+    w: 'e',
+    nw: 'se',
+};
+/** The direction an edge is named from the tile on its other side: `e` for `w`, `ne` for `sw`. */
+const oppositeEdge = (direction) => {
+    if (!(direction in opposites)) {
+        throw new TypeError(`oppositeEdge: '${direction}' isn't a direction.`);
+    }
+    return opposites[direction];
+};
+exports.oppositeEdge = oppositeEdge;
+/** Where the tile at `index` (row by row, as every tile list here is) is: `[x, y]`. */
+const tileCoordinates = (index, width) => [index % width, Math.floor(index / width)];
+exports.tileCoordinates = tileCoordinates;
+/** The edge directions a map's river edge masks count, in bit order. */
+const riverEdgeDirections = (map) => {
+    const directions = exports.edgeDirections[map.topologyId];
+    if (directions === undefined) {
+        throw new TypeError(`LayeredMap: unknown topology '${map.topologyId}': expected one of ${Object.keys(exports.edgeDirections)
+            .map((id) => `'${id}'`)
+            .join(', ')}.`);
+    }
+    return directions;
+};
+exports.riverEdgeDirections = riverEdgeDirections;
 const rows = (map, layer, letters) => {
     const value = map[layer];
     if (value === undefined) {
@@ -26,83 +66,120 @@ const rows = (map, layer, letters) => {
             throw new TypeError(`LayeredMap: '${layer}' row ${y} has ${line.length} tiles, expected ${map.width}.`);
         }
         Array.from(line).forEach((letter, x) => {
-            if (!letters.includes(letter) ||
-                (layer === 'riverEdges' && letter === '0')) {
+            if (!letters.includes(letter)) {
                 throw new TypeError(`LayeredMap: '${layer}' at (${x}, ${y}) is '${letter}', which isn't one of '${letters}'.`);
             }
         });
     });
     return lines;
 };
-/** The edge directions a river edge mask counts, in bit order: the grid's own. */
-const riverEdgeDirections = (map) => (0, topologies_1.createTopology)(map.topologyId, map.width, map.height).edgeDirections();
-exports.riverEdgeDirections = riverEdgeDirections;
-/** Every tile of `map`, row by row: throws a `TypeError` for a layer of the wrong size or with a letter it doesn't use. */
-const decodeLayeredMap = (map) => {
-    var _a, _b, _c, _d, _e;
-    const base = rows(map, 'base', exports.baseLetters), relief = rows(map, 'relief', exports.reliefLetters), cover = rows(map, 'cover', exports.coverLetters), river = rows(map, 'river', '.~'), riverEdges = rows(map, 'riverEdges', '.' + exports.riverEdgeDigits), extra = rows(map, 'extra', exports.extraLetters), directions = (0, exports.riverEdgeDirections)(map);
-    if (directions.length > 6) {
-        throw new TypeError(`LayeredMap: a ${map.topologyId} grid has ${directions.length} edges; river edges take at most 6.`);
+const maskLetters = '.' + exports.maskDigits.slice(1);
+const unmask = (digit, values, layer, x, y, map) => {
+    const mask = digit === '.' ? 0 : exports.maskDigits.indexOf(digit);
+    if (mask >= 1 << values.length) {
+        throw new TypeError(layer === 'riverEdges'
+            ? `LayeredMap: 'riverEdges' at (${x}, ${y}) names an edge a ${map.topologyId} grid doesn't have.`
+            : `LayeredMap: 'extras' at (${x}, ${y}) names an extra there isn't.`);
     }
-    const tiles = [];
+    return values.filter((_, bit) => mask & (1 << bit));
+};
+/**
+ * Throws a `TypeError` for a river along an edge that only one of the tiles either side names. An edge off the map
+ *  (where `topology` doesn't wrap) has no other side.
+ */
+const checkRiverEdges = (tiles, width, topology) => tiles.forEach((tile, index) => {
+    const [x, y] = (0, exports.tileCoordinates)(index, width);
+    tile.riverEdges.forEach((direction) => {
+        const neighbour = topology.neighbour(x, y, direction);
+        if (neighbour === null) {
+            return;
+        }
+        const [nx, ny] = neighbour, other = tiles[ny * width + nx];
+        if (!other.riverEdges.includes((0, exports.oppositeEdge)(direction))) {
+            throw new TypeError(`LayeredMap: the river along (${x}, ${y})'s '${direction}' edge isn't on (${nx}, ${ny})'s '${(0, exports.oppositeEdge)(direction)}' edge too.`);
+        }
+    });
+});
+/**
+ * Every tile of `map`, row by row (`tileCoordinates`). `topology` is the grid's, for checking that both tiles either
+ *  side of a river's edge name it: by default `createTopology`'s, which wraps north to south on the staggered and
+ *  hexagonal grids. Throws a `TypeError` for a layer of the wrong size, a letter it doesn't use or a river on one side
+ *  of an edge only, and `createTopology`'s `Error` for a grid it can't build when no `topology` is given.
+ */
+const decodeLayeredMap = (map, topology) => {
+    var _a, _b, _c, _d, _e;
+    const directions = (0, exports.riverEdgeDirections)(map), base = rows(map, 'base', exports.baseLetters), relief = rows(map, 'relief', exports.reliefLetters), cover = rows(map, 'cover', exports.coverLetters), river = rows(map, 'river', '.~'), riverEdges = rows(map, 'riverEdges', maskLetters), extrasLayer = rows(map, 'extras', maskLetters), tiles = [];
     for (let y = 0; y < map.height; y++) {
         for (let x = 0; x < map.width; x++) {
-            const edgeDigit = (_a = riverEdges === null || riverEdges === void 0 ? void 0 : riverEdges[y][x]) !== null && _a !== void 0 ? _a : '.', mask = edgeDigit === '.' ? 0 : exports.riverEdgeDigits.indexOf(edgeDigit), extraLetter = (_b = extra === null || extra === void 0 ? void 0 : extra[y][x]) !== null && _b !== void 0 ? _b : '.';
-            if (mask >= 1 << directions.length) {
-                throw new TypeError(`LayeredMap: 'riverEdges' at (${x}, ${y}) names an edge a ${map.topologyId} grid doesn't have.`);
-            }
             tiles.push({
                 base: Layers_1.bases[exports.baseLetters.indexOf(base[y][x])],
-                relief: Layers_1.reliefs[exports.reliefLetters.indexOf((_c = relief === null || relief === void 0 ? void 0 : relief[y][x]) !== null && _c !== void 0 ? _c : '.')],
-                cover: Layers_1.covers[exports.coverLetters.indexOf((_d = cover === null || cover === void 0 ? void 0 : cover[y][x]) !== null && _d !== void 0 ? _d : '.')],
-                river: ((_e = river === null || river === void 0 ? void 0 : river[y][x]) !== null && _e !== void 0 ? _e : '.') === '~',
-                riverEdges: directions.filter((_, bit) => mask & (1 << bit)),
-                extra: extraLetter === '.'
-                    ? null
-                    : Layers_1.extras[exports.extraLetters.indexOf(extraLetter) - 1],
+                relief: Layers_1.reliefs[exports.reliefLetters.indexOf((_a = relief === null || relief === void 0 ? void 0 : relief[y][x]) !== null && _a !== void 0 ? _a : '.')],
+                cover: Layers_1.covers[exports.coverLetters.indexOf((_b = cover === null || cover === void 0 ? void 0 : cover[y][x]) !== null && _b !== void 0 ? _b : '.')],
+                river: ((_c = river === null || river === void 0 ? void 0 : river[y][x]) !== null && _c !== void 0 ? _c : '.') === '~',
+                riverEdges: unmask((_d = riverEdges === null || riverEdges === void 0 ? void 0 : riverEdges[y][x]) !== null && _d !== void 0 ? _d : '.', directions, 'riverEdges', x, y, map),
+                extras: unmask((_e = extrasLayer === null || extrasLayer === void 0 ? void 0 : extrasLayer[y][x]) !== null && _e !== void 0 ? _e : '.', Layers_1.extras, 'extras', x, y, map),
             });
         }
+    }
+    if (riverEdges !== null) {
+        checkRiverEdges(tiles, map.width, topology !== null && topology !== void 0 ? topology : (0, topologies_1.createTopology)(map.topologyId, map.width, map.height));
     }
     return tiles;
 };
 exports.decodeLayeredMap = decodeLayeredMap;
 /**
- * `tiles` (row by row) as a `LayeredMap`, leaving out any layer with nothing on it. Throws a `TypeError` for the wrong
- *  number of tiles, or a river along an edge the grid doesn't have.
+ * `tiles` (row by row) as a `LayeredMap`, leaving out any layer with nothing on it. Only `dimensions`' width, height
+ *  and grid are used. Throws a `TypeError` for the wrong number of tiles, a value the format doesn't have, an edge the
+ *  grid doesn't have, or a river on one side of an edge only (checked as `decodeLayeredMap` does, on `topology`).
  */
-const encodeLayeredMap = (dimensions, tiles) => {
-    const { width, height } = dimensions, map = { ...dimensions, base: '' }, directions = (0, exports.riverEdgeDirections)(map);
+const encodeLayeredMap = (dimensions, tiles, topology) => {
+    const { width, height, topologyId } = dimensions, map = { width, height, topologyId, base: '' }, directions = (0, exports.riverEdgeDirections)(map);
     if (tiles.length !== width * height) {
         throw new TypeError(`encodeLayeredMap: ${tiles.length} tiles for a ${width} × ${height} map.`);
     }
+    const letterOf = (letters, values, value, layer, index) => {
+        const position = values.indexOf(value);
+        if (position === -1) {
+            throw new TypeError(`encodeLayeredMap: tile ${index}'s ${layer} '${value}' isn't one of ${values
+                .map((value) => `'${value}'`)
+                .join(', ')}.`);
+        }
+        return letters[position];
+    };
+    const maskOf = (named, values, layer, index) => {
+        const mask = named.reduce((mask, value) => {
+            const bit = values.indexOf(value);
+            if (bit === -1) {
+                throw new TypeError(layer === 'riverEdges'
+                    ? `encodeLayeredMap: tile ${index} has a river along a '${value}' edge, which a ${topologyId} grid doesn't have.`
+                    : `encodeLayeredMap: tile ${index}'s extra '${value}' isn't one of ${values
+                        .map((value) => `'${value}'`)
+                        .join(', ')}.`);
+            }
+            return mask | (1 << bit);
+        }, 0);
+        return mask === 0 ? '.' : exports.maskDigits[mask];
+    };
     const layer = (letter) => Array.from({ length: height }, (_, y) => tiles
         .slice(y * width, (y + 1) * width)
-        .map(letter)
+        .map((tile, x) => letter(tile, y * width + x))
         .join('')).join('\n');
-    map.base = layer((tile) => exports.baseLetters[Layers_1.bases.indexOf(tile.base)]);
+    map.base = layer((tile, index) => letterOf(exports.baseLetters, Layers_1.bases, tile.base, 'base', index));
     const optional = [
-        ['relief', (tile) => exports.reliefLetters[Layers_1.reliefs.indexOf(tile.relief)]],
-        ['cover', (tile) => exports.coverLetters[Layers_1.covers.indexOf(tile.cover)]],
+        [
+            'relief',
+            (tile, index) => letterOf(exports.reliefLetters, Layers_1.reliefs, tile.relief, 'relief', index),
+        ],
+        [
+            'cover',
+            (tile, index) => letterOf(exports.coverLetters, Layers_1.covers, tile.cover, 'cover', index),
+        ],
         ['river', (tile) => (tile.river ? '~' : '.')],
         [
             'riverEdges',
-            (tile) => {
-                const mask = tile.riverEdges.reduce((mask, direction) => {
-                    const bit = directions.indexOf(direction);
-                    if (bit === -1) {
-                        throw new TypeError(`encodeLayeredMap: a ${map.topologyId} grid has no '${direction}' edge.`);
-                    }
-                    return mask | (1 << bit);
-                }, 0);
-                return mask === 0 ? '.' : exports.riverEdgeDigits[mask];
-            },
+            (tile, index) => maskOf(tile.riverEdges, directions, 'riverEdges', index),
         ],
-        [
-            'extra',
-            (tile) => tile.extra === null
-                ? '.'
-                : exports.extraLetters[Layers_1.extras.indexOf(tile.extra) + 1],
-        ],
+        ['extras', (tile, index) => maskOf(tile.extras, Layers_1.extras, 'extras', index)],
     ];
     optional.forEach(([name, letter]) => {
         const value = layer(letter);
@@ -110,6 +187,9 @@ const encodeLayeredMap = (dimensions, tiles) => {
             map[name] = value;
         }
     });
+    if (map.riverEdges !== undefined) {
+        checkRiverEdges(tiles, width, topology !== null && topology !== void 0 ? topology : (0, topologies_1.createTopology)(topologyId, width, height));
+    }
     return map;
 };
 exports.encodeLayeredMap = encodeLayeredMap;

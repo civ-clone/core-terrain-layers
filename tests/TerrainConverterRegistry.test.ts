@@ -4,6 +4,7 @@ import TerrainConverterRegistry, {
   instance,
 } from '../TerrainConverterRegistry';
 import { ITopology } from '@civ-clone/core-world/Topology';
+import { createTopology } from '@civ-clone/core-world/topologies';
 import LayeredMap from '../LayeredMap';
 import Terrain from '@civ-clone/core-terrain/Terrain';
 import TerrainFeature from '@civ-clone/core-terrain-feature/TerrainFeature';
@@ -88,6 +89,37 @@ describe('TerrainConverterRegistry', (): void => {
     expect(
       registry.convert(map).every(({ terrain }) => terrain instanceof Water)
     ).true;
+  });
+
+  it('makes a converter registered again the one in use again', (): void => {
+    const registry = new TerrainConverterRegistry(),
+      first = new Simple(),
+      second = new AllWater();
+
+    registry.register(first, second);
+    registry.register(first);
+
+    expect(registry.active()).equal(first);
+    expect(registry.entries()).eql([second, first]);
+  });
+
+  it("converts on the grid it's given", (): void => {
+    const registry = new TerrainConverterRegistry(),
+      topology = createTopology('hex-odd-r', 2, 2);
+    let given: ITopology | null = null;
+
+    class Watching extends TerrainConverter {
+      convert(map: LayeredMap, tiles: LayeredTile[], topology: ITopology) {
+        given = topology;
+
+        return tiles.map(() => ({ terrain: new Water(), features: [] }));
+      }
+    }
+
+    registry.register(new Watching());
+    registry.convert(map, topology);
+
+    expect(given).equal(topology);
   });
 
   it('refuses a converter that returns the wrong number of tiles', (): void => {
